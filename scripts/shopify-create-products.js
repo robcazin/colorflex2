@@ -21,7 +21,10 @@ if (!process.env.SHOPIFY_STORE || !process.env.SHOPIFY_ACCESS_TOKEN) {
 const SHOPIFY_STORE = process.env.SHOPIFY_STORE;
 const SHOPIFY_ACCESS_TOKEN = process.env.SHOPIFY_ACCESS_TOKEN;
 const API_VERSION = '2025-01';  // Updated from 2024-01 to match current API
-const BASE_SERVER_URL = 'https://so-animation.com/colorflex';
+
+// Image source: B2 is the canonical public source (so-animation.com returns 404 for many thumbnails)
+const BASE_SERVER_URL = process.env.COLORFLEX_DATA_BASE_URL || 'https://s3.us-east-005.backblazeb2.com/cf-data';
+const LEGACY_SERVER_URL = 'https://so-animation.com/colorflex'; // Fallback for old patterns
 
 // Rate limiting - Shopify allows 2 requests/second for REST API
 const RATE_LIMIT_DELAY = 550; // ms between requests
@@ -113,11 +116,12 @@ async function shopifyRequest(endpoint, method = 'GET', body = null) {
         options.body = JSON.stringify(body);
     }
 
-    // DEBUG: Log request details
+    // DEBUG: Log request details (redact token)
     if (method === 'POST') {
         console.log(`    🔍 POST to: ${url}`);
         console.log(`    🔍 Method: ${method}`);
-        console.log(`    🔍 Headers:`, JSON.stringify(options.headers));
+        const safeHeaders = { ...options.headers, 'X-Shopify-Access-Token': '[REDACTED]' };
+        console.log(`    🔍 Headers:`, JSON.stringify(safeHeaders));
         console.log(`    🔍 Body preview:`, options.body ? options.body.substring(0, 200) + '...' : 'none');
     }
 
@@ -423,7 +427,10 @@ async function createProduct(pattern, collection, options = {}) {
         { namespace: 'color_flex', key: 'designer_colors', value: pattern.designer_colors?.join(', ') || '', type: 'single_line_text_field' },
         { namespace: 'color_flex', key: 'pattern_number', value: numberData.full, type: 'single_line_text_field' },
         { namespace: 'color_flex', key: 'collection_sequence', value: numberData.collection, type: 'single_line_text_field' },
-        { namespace: 'color_flex', key: 'pattern_sequence', value: numberData.pattern, type: 'single_line_text_field' }
+        { namespace: 'color_flex', key: 'pattern_sequence', value: numberData.pattern, type: 'single_line_text_field' },
+        // SEO metafields (exact format from live products, verified from Zane Tweed via Admin API)
+        { namespace: 'global', key: 'title_tag', value: `${pattern.name} - ${vendorDisplay} Collection | ColorFlex Wallpaper`, type: 'single_line_text_field' },
+        { namespace: 'global', key: 'description_tag', value: `${pattern.name} pattern from our ${vendorDisplay} collection. Customize colors to match your space perfectly with our ColorFlex system. Available for wallpaper, fabric, and other applications.`, type: 'single_line_text_field' }
     ];
 
     if (collectionMarketing) {
@@ -649,9 +656,11 @@ Usage: node scripts/shopify-create-products.js <collection-name|all> [options]
   all               Every collection in collections.json (long run)
 
 Options:
-  --dry-run       Show what would be created without making changes
-  --update        Update existing products instead of skipping them
-  --skip-images   With --update: do not PUT product images or re-upload thumbnails (text + metafields only)
+  --dry-run           Show what would be created without making changes
+  --update            Update existing products instead of skipping them
+  --skip-images       With --update: do not PUT product images or re-upload thumbnails (text + metafields only)
+  --new-only          Use new-patterns.json (created by cf-dl.js incremental mode) to create ONLY new patterns
+  --new-patterns-file <path>  Explicit path to new-patterns.json (default: data/new-patterns.json)
 
 Examples:
   node scripts/shopify-create-products.js english-cottage
@@ -659,6 +668,7 @@ Examples:
   node scripts/shopify-create-products.js abundance --update
   node scripts/shopify-create-products.js folksie --update --skip-images
   node scripts/shopify-create-products.js all --update --skip-images
+  node scripts/shopify-create-products.js geometry --new-only
 `);
         process.exit(0);
     }
@@ -675,10 +685,64 @@ Examples:
     const dryRun = args.includes('--dry-run');
     const update = args.includes('--update');
     const skipImages = args.includes('--skip-images');
+    const newOnly = args.includes('--new-only');
+    
+    let newPatternsFile = null;
+    const newPatternsFlagIdx = args.indexOf('--new-patterns-file');
+    if (newPatternsFlagIdx >= 0 && args[newPatternsFlagIdx + 1]) {
+        newPatternsFile = args[newPatternsFlagIdx + 1];
+    } else if (newOnly) {
+        // Default path for new-patterns.json (created by cf-dl.js)
+        const dataPath = process.env.COLORFLEX_DATA_PATH ? path.join(process.env.COLORFLEX_DATA_PATH, 'data') : path.join(process.cwd(), 'data');
+        newPatternsFile = path.join(dataPath, 'new-patterns.json');
+        if (!fs.existsSync(newPatternsFile)) {
+            // Fallback to project data/ if Synology path doesn't have it
+            newPatternsFile = path.join(process.cwd(), 'data', 'new-patterns.json');
+        }
+    }
 
     try {
+        // If --new-only, load new-patterns.json and use it instead of full collections.json
+        if (newPatternsFile) {
+            if (!fs.existsSync(newPatternsFile)) {
+                log(`❌ New patterns file not found: ${newPatternsFile}`, 'red');
+                log('   Run cf-dl.js in incremental mode first to generate new-patterns.json', 'yellow');
+                process.exit(1);
+            }
+            log(`🔍 Using new patterns from: ${newPatternsFile}`, 'blue');
+            const newPatternsData = JSON.parse(fs.readFileSync(newPatternsFile, 'utf8'));
+            
+            // Replace global collectionsData with only the new patterns
+            collectionsData = newPatternsData;
+            
+            // If collectionName is specified, filter to that collection
+            if (collectionName !== 'all') {
+                collectionsData.collections = collectionsData.collections.filter(c => 
+                    c.name.toLowerCase().includes(collectionName.toLowerCase())
+                );
+                if (collectionsData.collections.length === 0) {
+                    log(`⚠️ No new patterns found for collection: ${collectionName}`, 'yellow');
+                    log('✅ Done! (nothing to create)', 'green');
+                    return;
+                }
+            }
+            
+            const totalNew = collectionsData.collections.reduce((sum, c) => sum + c.patterns.length, 0);
+            log(`📋 Found ${totalNew} new pattern(s) across ${collectionsData.collections.length} collection(s)`, 'blue');
+        }
+        
         await processCollection(collectionName, { dryRun, update, skipImages });
         log('\n✅ Done!', 'green');
+        
+        // Clean up new-patterns.json after successful product creation
+        if (newPatternsFile && !dryRun && fs.existsSync(newPatternsFile)) {
+            try {
+                fs.unlinkSync(newPatternsFile);
+                log(`🗑️  Cleaned up ${newPatternsFile}`, 'blue');
+            } catch (err) {
+                // Ignore cleanup errors
+            }
+        }
     } catch (error) {
         log(`\n❌ Error: ${error.message}`, 'red');
         process.exit(1);

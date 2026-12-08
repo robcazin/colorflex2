@@ -22,12 +22,15 @@ This will:
   ---
   Commands & Behavior
 
-  | Command     | Airtable  | Images       | Deploy | Shopify Products    |
-  |-------------|-----------|--------------|--------|---------------------|
-  | complete    | Fetch all | Download all | ✅      | ✅ Create/update all |
-  | add-pattern | Fetch new | Download new | ✅      | ✅ Create NEW only   |
-  | metadata    | Fetch all | Skip         | ❌      | ✅ Create/update     |
-  | images      | Skip      | Download all | ✅      | ❌ No products       |
+  | Command     | Airtable  | Images       | Deploy | Shopify Products    | Existing Patterns |
+  |-------------|-----------|--------------|--------|---------------------|-------------------|
+  | complete    | Fetch all | Download all | ✅      | ✅ Create/update all | Overwrite         |
+  | add-pattern | Fetch new | Download new | ✅      | ✅ Create NEW only   | **Preserve**      |
+  | metadata    | Fetch all | Skip         | ❌      | ✅ Create/update     | Overwrite         |
+  | images      | Skip      | Download all | ✅      | ❌ No products       | -                 |
+  
+  **Important:** `add-pattern` is **append-only by default** - existing patterns in collections.json remain unchanged.
+  To update existing patterns with fresh Airtable data, use `refresh` or `upsert` mode (see ADD_PATTERN_WORKFLOW.md).
 
   ---
   Optional Flags
@@ -45,13 +48,15 @@ This will:
 
   Try adding patterns to a test collection:
   # Full automation - single command does everything:
-  ./update-collection.sh add-pattern cottage-sketch-book
+  ./update-collection.sh add-pattern geometry
 
   # Expected output:
-  # ✅ NEW patterns added to collections.json
-  # ✅ Images downloaded and deployed
-  # ✅ Shopify products created via API
+  # ✅ NEW patterns appended to collections.json (existing patterns preserved)
+  # ✅ Images downloaded and deployed for new patterns only
+  # ✅ Shopify products created via API for new patterns only
   # ✅ All done - no manual steps!
+  
+  # See docs/ADD_PATTERN_WORKFLOW.md for details on append-only vs refresh mode
 
 
   For mockup-only changes, this is the simplest single-command solution:

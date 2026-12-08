@@ -32,10 +32,16 @@ Scripts load env via `dotenv` from `config/local.env`, `api/.env`, and sometimes
 | **Deploy** | `./deploy-shopify-cli.sh`, `./deploy-one-off.sh` |
 | **Docs** | `docs/COLLECTION_AND_SHOPIFY_WORKFLOW.md`, `docs/DEPLOYMENT.md`, `docs/CART_INTEGRATION_GUIDE.md` |
 
-**Env vars (in `config/local.env`):**
+**Env vars (in `config/local.env` - gitignored, recommended location):**
 - `SHOPIFY_THEME_PASSWORD` — Theme Kit / CLI theme push
-- `SHOPIFY_STORE` / `SHOPIFY_STORE_URL` — store handle
-- `SHOPIFY_ACCESS_TOKEN` — Admin API (also in `api/.env` for Railway)
+- `SHOPIFY_STORE` / `SHOPIFY_STORE_URL` — store handle (e.g. `f63bae-86.myshopify.com`)
+- `SHOPIFY_ACCESS_TOKEN` — Admin API token (starts with `shpat_`)
+  - **Local**: `config/local.env` (gitignored)
+  - **Railway**: colorflex2 service variables
+  - **Required scopes**: `write_products`, `read_products`, `write_files`
+  - **Used by**: `scripts/shopify-create-products.js` (product creation), `src/scripts/cf-dl.js` (CSV thumbnail upload)
+  - **Fallback locations**: `.env` (repo root), `api/.env`
+  - **Setup instructions**: `docs/ADD_PATTERN_WORKFLOW.md`
 
 **Related (checkout — no separate project creds):** PayPal, Stripe, Braintree run through Shopify Payments / checkout CSP.
 

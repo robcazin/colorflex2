@@ -1,0 +1,43 @@
+{
+  "collections": [
+    {
+      "name": "test-collection",
+      "patterns": [
+        {
+          "id": "pattern-1",
+          "name": "Existing Pattern One",
+          "number": "01-01-001",
+          "slug": "existing-pattern-one",
+          "colorFlex": true,
+          "size": [24, 30],
+          "coordinateCompanions": [],
+          "designer_colors": ["#0000FF"],
+          "tilingType": "half-drop",
+          "thumbnail": "./data/collections/test-collection/thumbnails/existing-pattern-one.jpg",
+          "layers": [
+            {
+              "label": "Updated Layer",
+              "path": "./data/collections/test-collection/layers/existing-pattern-one-layer-updated.png"
+            }
+          ]
+        },
+        {
+          "id": "pattern-3",
+          "name": "New Pattern Three",
+          "number": "01-01-003",
+          "slug": "new-pattern-three",
+          "colorFlex": true,
+          "size": [24, 24],
+          "tilingType": "straight",
+          "thumbnail": "./data/collections/test-collection/thumbnails/new-pattern-three.jpg",
+          "layers": [
+            {
+              "label": "Layer 1",
+              "path": "./data/collections/test-collection/layers/new-pattern-three-layer-1.png"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

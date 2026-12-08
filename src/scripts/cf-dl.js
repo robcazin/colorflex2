@@ -2685,11 +2685,12 @@ async function main(
     generateShopify = false,
     forceDownload = true,
     incrementalMode = false,
-    patternFilter = null
+    patternFilter = null,
+    refreshMode = false
 ) {
     console.log(`\n=== STARTING MAIN ===`);
     console.log(
-        `[MAIN] Running with downloadImages=${downloadImages}, collectionName=${collectionName}, generateShopify=${generateShopify}, forceDownload=${forceDownload}, incrementalMode=${incrementalMode}, patternFilter=${patternFilter || '(none)'}`
+        `[MAIN] Running with downloadImages=${downloadImages}, collectionName=${collectionName}, generateShopify=${generateShopify}, forceDownload=${forceDownload}, incrementalMode=${incrementalMode}, refreshMode=${refreshMode}, patternFilter=${patternFilter || '(none)'}`
     );
 
     // #region agent log
@@ -2703,6 +2704,7 @@ async function main(
             downloadImages,
             collectionName,
             incrementalMode,
+            refreshMode,
             projectDataRoot: path.join(projectRoot, 'data'),
         },
     });
@@ -2717,7 +2719,11 @@ async function main(
     let newPatternsData = null; // Track only new patterns for CSV generation
 
     if (incrementalMode) {
-        console.log(`[MAIN] 🔄 INCREMENTAL MODE: Upsert by id/number/slug/name`);
+        if (refreshMode) {
+            console.log(`[MAIN] 🔄 INCREMENTAL MODE with REFRESH: Update existing patterns (upsert by id/number/slug/name)`);
+        } else {
+            console.log(`[MAIN] 🔄 INCREMENTAL MODE: Append new patterns only (preserve existing)`);
+        }
         const collectionsPath = path.join(DATA_ROOT, 'collections.json');
 
         try {
@@ -2749,14 +2755,22 @@ async function main(
                         console.log(`[MAIN] 🔍 Upserting patterns for "${newCollection.name}" by id/number/slug/name...`);
                         const trulyNewPatterns = [];
                         let replacedPatterns = 0;
+                        let skippedPatterns = 0;
 
                         newCollection.patterns.forEach((incomingPattern) => {
                             const existingIdx = findPatternIndexByIdentity(existingCollection.patterns, incomingPattern);
                             if (existingIdx >= 0) {
-                                const previous = existingCollection.patterns[existingIdx];
-                                existingCollection.patterns[existingIdx] = incomingPattern;
-                                replacedPatterns++;
-                                console.log(`[MAIN] 🔁 Updated existing pattern: "${previous?.name || '(unknown)'}" -> "${incomingPattern.name}"`);
+                                if (refreshMode) {
+                                    // Refresh mode: update existing patterns
+                                    const previous = existingCollection.patterns[existingIdx];
+                                    existingCollection.patterns[existingIdx] = incomingPattern;
+                                    replacedPatterns++;
+                                    console.log(`[MAIN] 🔁 Updated existing pattern: "${previous?.name || '(unknown)'}" -> "${incomingPattern.name}"`);
+                                } else {
+                                    // Default: preserve existing patterns unchanged
+                                    skippedPatterns++;
+                                    console.log(`[MAIN] ⏭️  Skipped existing pattern: "${incomingPattern.name}" (already in collection)`);
+                                }
                             } else {
                                 existingCollection.patterns.push(incomingPattern);
                                 trulyNewPatterns.push(incomingPattern);
@@ -2765,7 +2779,11 @@ async function main(
                             }
                         });
 
-                        console.log(`[MAIN] Collection "${newCollection.name}": ${trulyNewPatterns.length} new, ${replacedPatterns} updated`);
+                        if (refreshMode) {
+                            console.log(`[MAIN] Collection "${newCollection.name}": ${trulyNewPatterns.length} new, ${replacedPatterns} updated`);
+                        } else {
+                            console.log(`[MAIN] Collection "${newCollection.name}": ${trulyNewPatterns.length} new, ${skippedPatterns} skipped (unchanged)`);
+                        }
 
                         // Track only truly NEW patterns for incremental CSV/product creation.
                         if (trulyNewPatterns.length > 0) {
@@ -2793,6 +2811,32 @@ async function main(
         } catch (error) {
             console.error(`[MAIN ERROR] Error during incremental merge:`, error);
             console.log(`[MAIN] Falling back to full overwrite`);
+        }
+    }
+
+    // Apply pixel-aspect corrections to pattern sizes before writing JSON
+    // (Lines 2432-2434 fix runs during image download, which happens AFTER JSON write.
+    // This ensures sizes in collections.json reflect the correct aspect ratio from thumbnails.)
+    for (const col of finalData.collections) {
+        if (!col.patterns || !Array.isArray(col.patterns)) continue;
+        for (const pattern of col.patterns) {
+            if (!pattern.thumbnail || !pattern.size || !Array.isArray(pattern.size)) continue;
+            const thumbPath = jsonPathToFsPath(pattern.thumbnail);
+            if (fsSync.existsSync(thumbPath)) {
+                try {
+                    const metadata = await sharp(thumbPath).metadata();
+                    if (metadata && metadata.width && metadata.height) {
+                        const pixelAspect = metadata.width / metadata.height;
+                        const originalHeight = pattern.size[1];
+                        pattern.size[1] = Math.round(pattern.size[0] / pixelAspect);
+                        if (originalHeight !== pattern.size[1]) {
+                            console.log(`[SIZE FIX] ${pattern.name}: ${pattern.size[0]}x${originalHeight} → ${pattern.size[0]}x${pattern.size[1]} (aspect ${pixelAspect.toFixed(3)})`);
+                        }
+                    }
+                } catch (err) {
+                    // Silently skip if thumbnail can't be read
+                }
+            }
         }
     }
 
@@ -2870,6 +2914,23 @@ async function main(
     if (fsSync.existsSync(collectionsPath)) {
         if (incrementalMode) {
             console.log(`[MAIN] ✅ Successfully updated collections.json (${newPatternsAdded} new patterns added)`);
+            
+            // Write new-patterns.json for downstream automation (shopify-create-products.js)
+            if (newPatternsData && newPatternsData.collections && newPatternsData.collections.length > 0) {
+                const newPatternsPath = path.join(writeRoot, 'new-patterns.json');
+                try {
+                    fsSync.writeFileSync(newPatternsPath, JSON.stringify(newPatternsData, null, 2));
+                    console.log(`[MAIN] ✅ Wrote new-patterns.json with ${newPatternsAdded} patterns for Shopify automation`);
+                    processedFiles.dataFiles.push({
+                        type: 'New Patterns (Incremental)',
+                        path: newPatternsPath,
+                        patterns: newPatternsAdded,
+                        purpose: 'Product creation automation'
+                    });
+                } catch (err) {
+                    console.warn(`[MAIN WARN] Could not write new-patterns.json: ${err.message}`);
+                }
+            }
         } else {
             console.log(`[MAIN] ✅ Successfully wrote to collections.json (full overwrite)`);
         }
@@ -3071,10 +3132,11 @@ const collectionName = args[1] || null;
 const generateShopify = args[2] === 'shopify';
 const forceDownload = args[3] === 'force' || args[2] === 'force';
 const incrementalMode = args[3] === 'incremental' || args[4] === 'incremental';
+const refreshMode = args.includes('refresh') || args.includes('upsert');
 
 console.log(`\n=== SCRIPT START ===`);
 console.log(
-    `Arguments: downloadImages=${downloadImages}, collectionName=${collectionName}, generateShopify=${generateShopify}, forceDownload=${forceDownload}, incrementalMode=${incrementalMode}, patternFilter=${cliPatternFilter || '(none)'}`
+    `Arguments: downloadImages=${downloadImages}, collectionName=${collectionName}, generateShopify=${generateShopify}, forceDownload=${forceDownload}, incrementalMode=${incrementalMode}, refreshMode=${refreshMode}, patternFilter=${cliPatternFilter || '(none)'}`
 );
 
 // Export functions for use in other modules
@@ -3088,7 +3150,7 @@ module.exports = {
 
 // Only run main if this file is executed directly
 if (require.main === module) {
-    main(downloadImages, collectionName, generateShopify, forceDownload, incrementalMode, cliPatternFilter).catch((err) =>
+    main(downloadImages, collectionName, generateShopify, forceDownload, incrementalMode, cliPatternFilter, refreshMode).catch((err) =>
         console.error('Main error:', err)
     );
 }

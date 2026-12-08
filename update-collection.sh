@@ -1,9 +1,29 @@
 #!/bin/bash
 
 # ColorFlex Collection Update Script
-# Usage: ./update-collection.sh <command> <collection-name>
-# Commands: complete, metadata, images
-# Uses src/scripts/cf-dl.js script to fetch data, download images, generate CSV, and deploy to server
+# 
+# Usage: ./update-collection.sh <command> <collection-name> [flags]
+# 
+# Commands:
+#   complete    - Full pipeline: fetch data + download images + deploy + create products
+#   add-pattern - Incremental: append NEW patterns only (preserves existing) + auto-create products
+#   metadata    - Airtable → JSON + CSV + create products (NEW handles only unless --update-products)
+#   sync        - Like metadata, but always passes --update to Shopify API
+#   images      - Images-only: download + deploy (no products)
+#   fetch       - Airtable → JSON only (no CSV, no products)
+#
+# Key Feature: add-pattern is APPEND-ONLY by default
+#   - Existing patterns remain unchanged (preserves coordinateCompanions, designer_colors, sizes)
+#   - Only new patterns are added to collections.json
+#   - Shopify products created ONLY for new patterns via Admin API
+#   - No manual CSV import needed!
+#
+# Shopify Admin API: Requires token in config/local.env (gitignored)
+#   SHOPIFY_STORE=your-store.myshopify.com
+#   SHOPIFY_ACCESS_TOKEN=shpat_...
+#   (See docs/ADD_PATTERN_WORKFLOW.md for setup instructions)
+#
+# Uses src/scripts/cf-dl.js to fetch/merge data, scripts/shopify-create-products.js for products
 
 set -e  # Exit on any error
 
@@ -415,8 +435,12 @@ create_shopify_products() {
     # Build command with options
     local cmd="node scripts/shopify-create-products.js $collection_name"
 
+    # In incremental mode, use --new-only to create only new patterns
+    if [ "$INCREMENTAL_MODE" = true ]; then
+        cmd="$cmd --new-only"
+        print_status "Mode: Create ONLY new patterns (incremental)"
     # Add --update flag if UPDATE_PRODUCTS is set
-    if [ "$UPDATE_PRODUCTS" = true ]; then
+    elif [ "$UPDATE_PRODUCTS" = true ]; then
         cmd="$cmd --update"
         print_status "Mode: Update existing products"
     else
