@@ -428,9 +428,9 @@ async function createProduct(pattern, collection, options = {}) {
         { namespace: 'color_flex', key: 'pattern_number', value: numberData.full, type: 'single_line_text_field' },
         { namespace: 'color_flex', key: 'collection_sequence', value: numberData.collection, type: 'single_line_text_field' },
         { namespace: 'color_flex', key: 'pattern_sequence', value: numberData.pattern, type: 'single_line_text_field' },
-        // SEO metafields (same as existing products like Zane Tweed)
-        { namespace: 'global', key: 'title_tag', value: `${pattern.name} - ${vendorDisplay} Collection | Saffron Cottage`, type: 'single_line_text_field' },
-        { namespace: 'global', key: 'description_tag', value: buildSeoDescription(pattern, collection, isColorFlex), type: 'single_line_text_field' }
+        // SEO metafields (exact format from live products, verified from Zane Tweed via Admin API)
+        { namespace: 'global', key: 'title_tag', value: `${pattern.name} - ${vendorDisplay} Collection | ColorFlex Wallpaper`, type: 'single_line_text_field' },
+        { namespace: 'global', key: 'description_tag', value: `${pattern.name} pattern from our ${vendorDisplay} collection. Customize colors to match your space perfectly with our ColorFlex system. Available for wallpaper, fabric, and other applications.`, type: 'single_line_text_field' }
     ];
 
     if (collectionMarketing) {

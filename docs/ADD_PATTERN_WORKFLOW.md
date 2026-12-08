@@ -12,6 +12,7 @@ The `./update-collection.sh add-pattern <collection>` command now **automaticall
 ✅ **Automatic Product Creation**: Only new patterns get Shopify products created  
 ✅ **Opt-In Refresh Mode**: Use `refresh` or `upsert` flag to update existing patterns  
 ✅ **Offline Testing**: Fixture-based tests verify correct behavior  
+✅ **SEO Metafields**: Matches live products exactly (verified from Zane Tweed via Admin API)  
 
 ---
 
@@ -278,6 +279,9 @@ node scripts/shopify-create-products.js geometry --update
   - Added `--new-only` flag
   - Reads `new-patterns.json` when available
   - Creates products only for patterns in that file
+  - Adds SEO metafields matching live products:
+    - `global.title_tag`: `{Pattern Name} - {Collection} Collection | ColorFlex Wallpaper`
+    - `global.description_tag`: Fixed template with ColorFlex system mention
 
 - **`update-collection.sh`**:
   - Passes `--new-only` to product creation in incremental mode
