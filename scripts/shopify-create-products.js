@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+'use strict';
+
 /**
  * Shopify Product Creation via Admin API
  * Replaces CSV import with direct API calls
@@ -613,10 +615,22 @@ async function processOneCollection(collection, options = {}) {
 /**
  * Process one collection by name, or every collection when collectionName === "all".
  */
-async function processCollection(collectionName, options = {}) {
+async function processCollection(collectionName, options = {}, collectionsDataOverride = null) {
     const { dryRun = false } = options;
-    const { collectionsPath, collectionsData } = loadCollectionsJson();
-    log(`📂 collections.json: ${collectionsPath}`, 'blue');
+    
+    let collectionsPath, collectionsData;
+    if (collectionsDataOverride) {
+        // Use provided data (from new-patterns.json) instead of loading from disk
+        collectionsData = collectionsDataOverride;
+        collectionsPath = '(from new-patterns.json)';
+        log(`📂 Using new-patterns data (not loading collections.json from disk)`, 'blue');
+    } else {
+        // Normal mode: load from disk
+        const loaded = loadCollectionsJson();
+        collectionsPath = loaded.collectionsPath;
+        collectionsData = loaded.collectionsData;
+        log(`📂 collections.json: ${collectionsPath}`, 'blue');
+    }
 
     if (collectionName === 'all') {
         const list = (collectionsData.collections || []).filter((c) => c && c.name);
@@ -702,36 +716,36 @@ Examples:
     }
 
     try {
-        // If --new-only, load new-patterns.json and use it instead of full collections.json
+        // If --new-only, load new-patterns.json and pass it to processCollection
+        let newPatternsData = null;
         if (newPatternsFile) {
             if (!fs.existsSync(newPatternsFile)) {
-                log(`❌ New patterns file not found: ${newPatternsFile}`, 'red');
-                log('   Run cf-dl.js in incremental mode first to generate new-patterns.json', 'yellow');
-                process.exit(1);
+                // Handle missing new-patterns.json gracefully (add-pattern can legitimately add zero patterns)
+                log(`⚠️ New patterns file not found: ${newPatternsFile}`, 'yellow');
+                log('✅ Done! No new patterns — nothing to create', 'green');
+                process.exit(0);
             }
             log(`🔍 Using new patterns from: ${newPatternsFile}`, 'blue');
-            const newPatternsData = JSON.parse(fs.readFileSync(newPatternsFile, 'utf8'));
-            
-            // Replace global collectionsData with only the new patterns
-            collectionsData = newPatternsData;
+            newPatternsData = JSON.parse(fs.readFileSync(newPatternsFile, 'utf8'));
             
             // If collectionName is specified, filter to that collection
             if (collectionName !== 'all') {
-                collectionsData.collections = collectionsData.collections.filter(c => 
+                newPatternsData.collections = newPatternsData.collections.filter(c => 
                     c.name.toLowerCase().includes(collectionName.toLowerCase())
                 );
-                if (collectionsData.collections.length === 0) {
+                if (newPatternsData.collections.length === 0) {
                     log(`⚠️ No new patterns found for collection: ${collectionName}`, 'yellow');
                     log('✅ Done! (nothing to create)', 'green');
-                    return;
+                    process.exit(0);
                 }
             }
             
-            const totalNew = collectionsData.collections.reduce((sum, c) => sum + c.patterns.length, 0);
-            log(`📋 Found ${totalNew} new pattern(s) across ${collectionsData.collections.length} collection(s)`, 'blue');
+            const totalNew = newPatternsData.collections.reduce((sum, c) => sum + c.patterns.length, 0);
+            log(`📋 Found ${totalNew} new pattern(s) across ${newPatternsData.collections.length} collection(s)`, 'blue');
         }
         
-        await processCollection(collectionName, { dryRun, update, skipImages });
+        // Pass newPatternsData to processCollection (null in normal mode)
+        await processCollection(collectionName, { dryRun, update, skipImages }, newPatternsData);
         log('\n✅ Done!', 'green');
         
         // Clean up new-patterns.json after successful product creation
