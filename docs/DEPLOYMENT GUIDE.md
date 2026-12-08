@@ -22,12 +22,16 @@ This will:
   ---
   Commands & Behavior
 
-  | Command     | Airtable  | Images       | Deploy | Shopify Products    |
-  |-------------|-----------|--------------|--------|---------------------|
-  | complete    | Fetch all | Download all | ✅      | ✅ Create/update all |
-  | add-pattern | Fetch new | Download new | ✅      | ✅ Create NEW only   |
-  | metadata    | Fetch all | Skip         | ❌      | ✅ Create/update     |
-  | images      | Skip      | Download all | ✅      | ❌ No products       |
+  | Command     | Airtable  | Images       | Deploy | Shopify Products    | Existing Patterns |
+  |-------------|-----------|--------------|--------|---------------------|-------------------|
+  | complete    | Fetch all | Download all | ✅      | ✅ Create/update all | Overwritten       |
+  | add-pattern | Fetch new | Download new | ✅      | ✅ Create NEW only   | **Preserved** ✅  |
+  | metadata    | Fetch all | Skip         | ❌      | ✅ Create/update     | Overwritten       |
+  | images      | Skip      | Download all | ✅      | ❌ No products       | Unchanged         |
+  
+  **add-pattern append-only behavior:**
+  - Default: existing patterns are preserved byte-for-byte (safe)
+  - Use `--refresh-existing` flag to opt-in to updating existing patterns
 
   ---
   Optional Flags
@@ -39,6 +43,11 @@ This will:
   --update-products - Update existing products instead of skipping:
   ./update-collection.sh complete abundance --update-products
   # Updates existing Shopify products with new metadata
+  
+  --refresh-existing - Update existing patterns in collections.json (opt-in):
+  ./update-collection.sh add-pattern coverlets --refresh-existing
+  # ⚠️ Replaces existing patterns with fresh Airtable versions
+  # Use when you intentionally want to update coordinateCompanions, colors, etc.
 
   ---
   Example: Test the New Workflow

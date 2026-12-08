@@ -1,4 +1,24 @@
-    const Airtable = require('airtable');
+/**
+ * ColorFlex Airtable Data Fetcher & Image Downloader
+ * 
+ * Incremental mode behavior (--incremental flag):
+ * - DEFAULT (append-only): Only adds patterns that don't already exist in collections.json
+ *   Existing patterns are preserved byte-for-byte to avoid clobbering metadata
+ *   (coordinateCompanions, designer_colors, sizes, tilingType, etc.)
+ * 
+ * - OPT-IN (--refresh-existing or --update-pattern): Updates existing patterns with fresh
+ *   Airtable data. Use this when you intentionally want to refresh pattern metadata.
+ * 
+ * Usage:
+ *   node src/scripts/cf-dl.js true <collection> shopify incremental        # Append-only (safe)
+ *   node src/scripts/cf-dl.js true <collection> shopify incremental --refresh-existing  # Update existing
+ * 
+ * New patterns tracking:
+ *   In incremental mode, writes data/new-patterns.json with only the new patterns,
+ *   which update-collection.sh uses to create Shopify products for ONLY new patterns.
+ */
+
+const Airtable = require('airtable');
 const fsSync = require('fs');
 const https = require('https');
 const sharp = require('sharp');
@@ -2685,11 +2705,12 @@ async function main(
     generateShopify = false,
     forceDownload = true,
     incrementalMode = false,
-    patternFilter = null
+    patternFilter = null,
+    refreshExisting = false
 ) {
     console.log(`\n=== STARTING MAIN ===`);
     console.log(
-        `[MAIN] Running with downloadImages=${downloadImages}, collectionName=${collectionName}, generateShopify=${generateShopify}, forceDownload=${forceDownload}, incrementalMode=${incrementalMode}, patternFilter=${patternFilter || '(none)'}`
+        `[MAIN] Running with downloadImages=${downloadImages}, collectionName=${collectionName}, generateShopify=${generateShopify}, forceDownload=${forceDownload}, incrementalMode=${incrementalMode}, refreshExisting=${refreshExisting}, patternFilter=${patternFilter || '(none)'}`
     );
 
     // #region agent log
@@ -2746,33 +2767,65 @@ async function main(
                     );
 
                     if (existingCollection) {
-                        console.log(`[MAIN] 🔍 Upserting patterns for "${newCollection.name}" by id/number/slug/name...`);
-                        const trulyNewPatterns = [];
-                        let replacedPatterns = 0;
+                        if (refreshExisting) {
+                            // REFRESH MODE: Upsert patterns by id/number/slug/name (may replace existing)
+                            console.log(`[MAIN] 🔍 Refresh mode: Upserting patterns for "${newCollection.name}" by id/number/slug/name...`);
+                            const trulyNewPatterns = [];
+                            let replacedPatterns = 0;
 
-                        newCollection.patterns.forEach((incomingPattern) => {
-                            const existingIdx = findPatternIndexByIdentity(existingCollection.patterns, incomingPattern);
-                            if (existingIdx >= 0) {
-                                const previous = existingCollection.patterns[existingIdx];
-                                existingCollection.patterns[existingIdx] = incomingPattern;
-                                replacedPatterns++;
-                                console.log(`[MAIN] 🔁 Updated existing pattern: "${previous?.name || '(unknown)'}" -> "${incomingPattern.name}"`);
-                            } else {
-                                existingCollection.patterns.push(incomingPattern);
-                                trulyNewPatterns.push(incomingPattern);
-                                newPatternsAdded++;
-                                console.log(`[MAIN] ✨ Added new pattern: "${incomingPattern.name}"`);
-                            }
-                        });
-
-                        console.log(`[MAIN] Collection "${newCollection.name}": ${trulyNewPatterns.length} new, ${replacedPatterns} updated`);
-
-                        // Track only truly NEW patterns for incremental CSV/product creation.
-                        if (trulyNewPatterns.length > 0) {
-                            newPatternsData.collections.push({
-                                ...newCollection,
-                                patterns: trulyNewPatterns
+                            newCollection.patterns.forEach((incomingPattern) => {
+                                const existingIdx = findPatternIndexByIdentity(existingCollection.patterns, incomingPattern);
+                                if (existingIdx >= 0) {
+                                    const previous = existingCollection.patterns[existingIdx];
+                                    existingCollection.patterns[existingIdx] = incomingPattern;
+                                    replacedPatterns++;
+                                    console.log(`[MAIN] 🔁 Updated existing pattern: "${previous?.name || '(unknown)'}" -> "${incomingPattern.name}"`);
+                                } else {
+                                    existingCollection.patterns.push(incomingPattern);
+                                    trulyNewPatterns.push(incomingPattern);
+                                    newPatternsAdded++;
+                                    console.log(`[MAIN] ✨ Added new pattern: "${incomingPattern.name}"`);
+                                }
                             });
+
+                            console.log(`[MAIN] Collection "${newCollection.name}": ${trulyNewPatterns.length} new, ${replacedPatterns} updated`);
+
+                            // Track only truly NEW patterns for incremental CSV/product creation.
+                            if (trulyNewPatterns.length > 0) {
+                                newPatternsData.collections.push({
+                                    ...newCollection,
+                                    patterns: trulyNewPatterns
+                                });
+                            }
+                        } else {
+                            // APPEND-ONLY MODE (default): Only add patterns that don't already exist
+                            console.log(`[MAIN] 📌 Append-only mode: checking for NEW patterns in "${newCollection.name}"...`);
+                            const trulyNewPatterns = [];
+
+                            newCollection.patterns.forEach((incomingPattern) => {
+                                const existingIdx = findPatternIndexByIdentity(existingCollection.patterns, incomingPattern);
+                                if (existingIdx >= 0) {
+                                    // Pattern already exists, skip it completely (preserve byte-for-byte)
+                                    const existing = existingCollection.patterns[existingIdx];
+                                    console.log(`[MAIN] ⏭️  Skipping existing pattern: "${existing?.name || incomingPattern.name}"`);
+                                } else {
+                                    // Pattern is new, append it
+                                    existingCollection.patterns.push(incomingPattern);
+                                    trulyNewPatterns.push(incomingPattern);
+                                    newPatternsAdded++;
+                                    console.log(`[MAIN] ✨ Added new pattern: "${incomingPattern.name}"`);
+                                }
+                            });
+
+                            console.log(`[MAIN] Collection "${newCollection.name}": ${trulyNewPatterns.length} new patterns appended`);
+
+                            // Track only truly NEW patterns for incremental CSV/product creation.
+                            if (trulyNewPatterns.length > 0) {
+                                newPatternsData.collections.push({
+                                    ...newCollection,
+                                    patterns: trulyNewPatterns
+                                });
+                            }
                         }
                     } else {
                         // Entire collection is new
@@ -2880,6 +2933,29 @@ async function main(
             collections: finalData.collections.length,
             newPatterns: incrementalMode ? newPatternsAdded : undefined
         });
+
+        // Save new patterns data for Shopify product creation (incremental mode only)
+        if (incrementalMode && newPatternsData && newPatternsData.collections.length > 0) {
+            const newPatternsPath = path.join(writeRoot, 'new-patterns.json');
+            try {
+                fsSync.writeFileSync(newPatternsPath, JSON.stringify(newPatternsData, null, 2));
+                console.log(`[MAIN] ✅ Saved new patterns data to ${newPatternsPath} for Shopify product creation`);
+                const newPatternCount = newPatternsData.collections.reduce((total, col) => total + col.patterns.length, 0);
+                console.log(`[MAIN] New patterns file contains ${newPatternCount} patterns across ${newPatternsData.collections.length} collections`);
+            } catch (error) {
+                console.error(`[MAIN ERROR] Failed to write new-patterns.json:`, error);
+            }
+        } else if (incrementalMode) {
+            console.log(`[MAIN] ℹ️  No new patterns to save (all patterns already exist)`);
+            // Create an empty new-patterns.json to signal no new patterns
+            const newPatternsPath = path.join(writeRoot, 'new-patterns.json');
+            try {
+                fsSync.writeFileSync(newPatternsPath, JSON.stringify({ collections: [] }, null, 2));
+                console.log(`[MAIN] ✅ Created empty new-patterns.json (no new patterns found)`);
+            } catch (error) {
+                console.error(`[MAIN ERROR] Failed to write empty new-patterns.json:`, error);
+            }
+        }
     }
 
     // Generate Shopify CSV if requested
@@ -3043,10 +3119,11 @@ function printFileProcessingSummary() {
     console.log('='.repeat(60));
 }
 
-/** Strip --pattern / --pattern= from argv; merge with CF_PATTERN_FILTER env (env wins if flag absent). */
+/** Strip --pattern / --pattern= / --refresh-existing from argv; merge with CF_PATTERN_FILTER env (env wins if flag absent). */
 function parseCfDlArgv(argv) {
     const positional = [];
     let patternFromFlag = (process.env.CF_PATTERN_FILTER || '').trim();
+    let refreshExistingFlag = false;
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--pattern' && argv[i + 1]) {
@@ -3058,14 +3135,18 @@ function parseCfDlArgv(argv) {
             patternFromFlag = a.slice('--pattern='.length).trim();
             continue;
         }
+        if (a === '--refresh-existing' || a === '--update-pattern') {
+            refreshExistingFlag = true;
+            continue;
+        }
         positional.push(a);
     }
     const patternFilter = patternFromFlag || null;
-    return { positional, patternFilter };
+    return { positional, patternFilter, refreshExisting: refreshExistingFlag };
 }
 
 // Update the command line arguments parsing
-const { positional: args, patternFilter: cliPatternFilter } = parseCfDlArgv(process.argv.slice(2));
+const { positional: args, patternFilter: cliPatternFilter, refreshExisting: cliRefreshExisting } = parseCfDlArgv(process.argv.slice(2));
 const downloadImages = args[0] === 'true';
 const collectionName = args[1] || null;
 const generateShopify = args[2] === 'shopify';
@@ -3074,7 +3155,7 @@ const incrementalMode = args[3] === 'incremental' || args[4] === 'incremental';
 
 console.log(`\n=== SCRIPT START ===`);
 console.log(
-    `Arguments: downloadImages=${downloadImages}, collectionName=${collectionName}, generateShopify=${generateShopify}, forceDownload=${forceDownload}, incrementalMode=${incrementalMode}, patternFilter=${cliPatternFilter || '(none)'}`
+    `Arguments: downloadImages=${downloadImages}, collectionName=${collectionName}, generateShopify=${generateShopify}, forceDownload=${forceDownload}, incrementalMode=${incrementalMode}, refreshExisting=${cliRefreshExisting}, patternFilter=${cliPatternFilter || '(none)'}`
 );
 
 // Export functions for use in other modules
@@ -3088,7 +3169,7 @@ module.exports = {
 
 // Only run main if this file is executed directly
 if (require.main === module) {
-    main(downloadImages, collectionName, generateShopify, forceDownload, incrementalMode, cliPatternFilter).catch((err) =>
+    main(downloadImages, collectionName, generateShopify, forceDownload, incrementalMode, cliPatternFilter, cliRefreshExisting || false).catch((err) =>
         console.error('Main error:', err)
     );
 }

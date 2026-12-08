@@ -393,6 +393,7 @@ deploy_collections_to_shopify() {
 # Function to create Shopify products via API
 create_shopify_products() {
     local collection_name="$1"
+    local use_new_patterns_file="${2:-false}"
 
     print_header "Creating Shopify Products"
 
@@ -407,6 +408,7 @@ create_shopify_products() {
     if [ ! -f ".env" ] && [ ! -f "config/local.env" ] && [ ! -f "api/.env" ]; then
         print_error "No .env, config/local.env, or api/.env - Shopify credentials required (SHOPIFY_STORE, SHOPIFY_ACCESS_TOKEN)"
         print_warning "Skipping Shopify product creation - you can manually import the CSV"
+        print_warning "Falling back to CSV export for manual import"
         return 1
     fi
 
@@ -414,6 +416,12 @@ create_shopify_products() {
 
     # Build command with options
     local cmd="node scripts/shopify-create-products.js $collection_name"
+
+    # Add --new-patterns-file flag if requested (incremental mode)
+    if [ "$use_new_patterns_file" = true ]; then
+        cmd="$cmd --new-patterns-file"
+        print_status "Mode: Create NEW patterns only (from new-patterns.json)"
+    fi
 
     # Add --update flag if UPDATE_PRODUCTS is set
     if [ "$UPDATE_PRODUCTS" = true ]; then
@@ -723,7 +731,13 @@ main() {
 
     # Create Shopify products via API if requested
     if [ "$CREATE_PRODUCTS" = true ]; then
-        if ! create_shopify_products "$COLLECTION_NAME"; then
+        # In incremental mode, pass flag to use new-patterns.json
+        local use_new_patterns_file=false
+        if [ "$INCREMENTAL_MODE" = true ]; then
+            use_new_patterns_file=true
+        fi
+        
+        if ! create_shopify_products "$COLLECTION_NAME" "$use_new_patterns_file"; then
             print_warning "Shopify product creation encountered errors - check output above"
             print_warning "You can manually import the CSV file from ./deployment/csv/"
         fi
